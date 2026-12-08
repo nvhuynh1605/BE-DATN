@@ -1,111 +1,78 @@
 const Category = require("../models/Category");
 const Product = require("../models/Product");
+const asyncHandler = require("../middlewares/asyncHandler");
+const { buildSearchFilter } = require("../utils/search");
 
-const createCategory = async (req, res) => {
-  try {
-    const { name, status } = req.body;
+// Kiểm tra tên danh mục đã được dùng bởi danh mục khác chưa.
+const isNameTaken = (name, excludeId) =>
+  Category.exists(excludeId ? { name, _id: { $ne: excludeId } } : { name });
 
-    const existingCategory = await Category.findOne({ name });
-    if (existingCategory) {
-      return res.status(400).send("Category name already exists");
-    }
+// GET /api/category
+const getAllCategories = asyncHandler(async (req, res) => {
+  res.json(await Category.find());
+});
 
-    const newCategory = new Category({ name, status });
-    await newCategory.save();
+// POST /api/category
+const createCategory = asyncHandler(async (req, res) => {
+  const { name, status } = req.body;
 
-    res.status(201).json(newCategory);
-  } catch (error) {
-    console.error("Error creating category:", error);
-    res.status(500).send("Failed to create category");
+  if (await isNameTaken(name)) {
+    return res.status(400).json({ message: "Category name already exists" });
   }
-};
 
-const getAllCategories = async (req, res) => {
-  try {
-    const categories = await Category.find();
-    res.json(categories);
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: "Failed to retrieve categories", error: error.message });
-  }
-};
+  const category = await Category.create({ name, status });
+  res.status(201).json(category);
+});
 
-const updateCategory = async (req, res) => {
+// PUT /api/category/:id
+const updateCategory = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { name, status } = req.body;
 
-  try {
-    const existingCategory = await Category.findOne({ name });
-    if (existingCategory && existingCategory._id.toString() !== id) {
-      return res.status(400).json({ message: "Category name already exists" });
-    }
-
-    const updatedCategory = await Category.findByIdAndUpdate(
-      id,
-        { name, status, updatedAt: new Date() },
-      { new: true, runValidators: true }
-    );
-
-    if (!updatedCategory) {
-      return res.status(404).json({ message: "Category not found" });
-    }
-
-    res.json(updatedCategory);
-  } catch (error) {
-    res
-      .status(400)
-      .json({ message: "Failed to update category", error: error.message });
+  if (await isNameTaken(name, id)) {
+    return res.status(400).json({ message: "Category name already exists" });
   }
-};
 
-const deleteCategory = async (req, res) => {
+  const category = await Category.findByIdAndUpdate(
+    id,
+    { name, status },
+    { new: true, runValidators: true }
+  );
+  if (!category) {
+    return res.status(404).json({ message: "Category not found" });
+  }
+
+  res.json(category);
+});
+
+// DELETE /api/category/:id  (không cho xoá nếu còn sản phẩm thuộc danh mục)
+const deleteCategory = asyncHandler(async (req, res) => {
   const { id } = req.params;
 
-  try {
-    const productsUsingCategory = await Product.findOne({ category_id: id });
-
-    if (productsUsingCategory) {
-      return res.status(400).json({
-        message: "Cannot delete category as it is associated with products",
-      });
-    }
-
-    const deletedCategory = await Category.findByIdAndDelete(id);
-
-    if (!deletedCategory) {
-      return res.status(404).json({ message: "Category not found" });
-    }
-
-    res.json({ message: "Category deleted successfully" });
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: "Failed to delete category", error: error.message });
+  if (await Product.exists({ category_id: id })) {
+    return res.status(400).json({
+      message: "Cannot delete category as it is associated with products",
+    });
   }
-};
 
-const searchCateGory = async (req, res) => {
-  try {
-    const { query } = req.query;
-
-    const searchCondition = {
-      $or: [
-        { name: { $regex: query, $options: "i" } },
-      ],
-    };
-
-    const categories = await Category.find(searchCondition).populate("createdBy updatedBy");
-    res.status(200).json(categories);
-  } catch (error) {
-    res.status(500).json({ message: "Đã xảy ra lỗi khi tìm kiếm", error: error.message });
+  const category = await Category.findByIdAndDelete(id);
+  if (!category) {
+    return res.status(404).json({ message: "Category not found" });
   }
-};
+
+  res.json({ message: "Category deleted successfully" });
+});
+
+// GET /api/category/search?query=
+const searchCategories = asyncHandler(async (req, res) => {
+  const filter = buildSearchFilter(["name"], req.query.query);
+  res.json(await Category.find(filter).populate("createdBy updatedBy"));
+});
 
 module.exports = {
-  createCategory,
   getAllCategories,
+  createCategory,
   updateCategory,
   deleteCategory,
-  searchCateGory
+  searchCategories,
 };

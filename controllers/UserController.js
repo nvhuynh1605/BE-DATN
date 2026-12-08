@@ -1,206 +1,118 @@
 const User = require("../models/User");
-const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
+const asyncHandler = require("../middlewares/asyncHandler");
+const { signToken } = require("../middlewares/auth");
+const { STATUS } = require("../constants/status");
+const { buildSearchFilter } = require("../utils/search");
 
-const login = async (req, res) => {
-  try {
-    const { username, password } = req.body;
-
-    // Find the user by username
-    const user = await User.findOne({ username });
-    if (!user) {
-      return res.status(400).json({ message: "User not found" });
-    }
-
-    // Check if the user's status is 0
-    if (user.status === 0) {
-      return res
-        .status(403)
-        .json({ message: "Your account is inactive. Please contact support." });
-    }
-
-    // Compare the password
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) {
-      return res.status(400).json({ message: "Invalid credentials" });
-    }
-
-    // Create a JWT token
-    const token = jwt.sign({ id: user._id }, "your_jwt_secret", {
-      expiresIn: "12h",
-    });
-    res.json({ token, userId: user._id, role: user.role });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-};
-
-const register = async (req, res) => {
-  try {
-    const { username, email, password, phoneNum, role } = req.body;
-
-    // Kiểm tra nếu người dùng đã tồn tại
-    const existingUser = await User.findOne({ username });
-    if (existingUser)
-      return res.status(400).json({ message: "User already exists" });
-
-    // Mã hóa mật khẩu
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    // Tạo người dùng mới
-    const newUser = new User({
-      username,
-      email,
-      password: hashedPassword,
-      phoneNum,
-      role
-    });
-    await newUser.save();
-
-    res.status(201).json({ message: "User created successfully" });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-};
-
-const getAllUser = async (req, res) => {
-  try {
-    const user = await User.find();
-    res.json(user);
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: "Failed to retrieve user", error: error.message });
-  }
-};
-
-const getUserById = async (req, res) => {
-  try {
-    const user = await User.findById(req.params.id).select("-password"); // Bỏ qua mật khẩu khi trả về
-    if (!user) return res.status(404).json({ message: "User not found" });
-
-    res.json(user);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-};
-
-function authenticateToken(req, res, next) {
-  const authHeader = req.headers["authorization"];
-  const token = authHeader && authHeader.split(" ")[1];
-
-  if (!token) {
-    console.log("No token provided");
-    return res.status(401).json({ message: "Access token is missing" });
+// POST /api/user/login
+const login = asyncHandler(async (req, res) => {
+  const { username, password } = req.body;
+  if (!username || !password) {
+    return res.status(400).json({ message: "Username and password are required" });
   }
 
-  jwt.verify(token, process.env.JWT_SECRET, (err, user) => {
-    if (err) {
-      console.log("Token verification error:", err);
-      return res.status(403).json({ message: "Invalid token" });
-    }
-    req.user = user;
-    next();
-  });
-}
+  const user = await User.findOne({ username });
+  if (!user) {
+    return res.status(400).json({ message: "User not found" });
+  }
+  if (user.status === STATUS.INACTIVE) {
+    return res.status(403).json({ message: "Your account is inactive. Please contact support." });
+  }
 
-const updateUser = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const {
-      username,
-      email,
-      phoneNum,
-      role,
-      status,
-      currentPassword,
-      newPassword,
-    } = req.body;
+  const isMatch = await user.comparePassword(password);
+  if (!isMatch) {
+    return res.status(400).json({ message: "Invalid credentials" });
+  }
 
-    // Find user by ID
-    const user = await User.findById(id);
-    if (!user) {
-      return res.status(404).json({ message: "User not found" });
-    }
+  res.json({ token: signToken(user._id), userId: user._id, role: user.role });
+});
 
-    // Check if username is already taken by another user
-    const existingUser = await User.findOne({ username, _id: { $ne: id } });
-    if (existingUser) {
+// POST /api/user/register
+const register = asyncHandler(async (req, res) => {
+  const { username, email, password, phoneNum, role } = req.body;
+
+  if (await User.exists({ username })) {
+    return res.status(400).json({ message: "User already exists" });
+  }
+
+  // Mật khẩu được hash tự động trong pre-save hook của model.
+  await User.create({ username, email, password, phoneNum, role });
+
+  res.status(201).json({ message: "User created successfully" });
+});
+
+// GET /api/user
+const getAllUsers = asyncHandler(async (req, res) => {
+  res.json(await User.find());
+});
+
+// GET /api/user/:id
+const getUserById = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.params.id);
+  if (!user) {
+    return res.status(404).json({ message: "User not found" });
+  }
+  res.json(user);
+});
+
+// PUT /api/user/update/:id  (multipart, field ảnh: "avatar")
+const updateUser = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const { username, email, phoneNum, role, status, currentPassword, newPassword } = req.body;
+
+  const user = await User.findById(id);
+  if (!user) {
+    return res.status(404).json({ message: "User not found" });
+  }
+
+  if (username && username !== user.username) {
+    const isTaken = await User.exists({ username, _id: { $ne: id } });
+    if (isTaken) {
       return res.status(400).json({ message: "Username already exists" });
     }
+    user.username = username;
+  }
 
-    // Handle avatar update if a file is provided
-    if (req.file) {
-      const avatarUrl = req.file.path; // Assuming Cloudinary middleware adds `file.path`
-      user.avatar = avatarUrl; // Update avatar URL
+  if (currentPassword && newPassword) {
+    const isMatch = await user.comparePassword(currentPassword);
+    if (!isMatch) {
+      return res.status(400).json({ message: "Current password is incorrect" });
     }
-
-    // Handle password change
-    if (currentPassword && newPassword) {
-      const isPasswordMatch = await user.comparePassword(currentPassword); // Assuming a `comparePassword` method exists
-      if (!isPasswordMatch) {
-        return res
-          .status(400)
-          .json({ message: "Current password is incorrect" });
-      }
-      user.password = newPassword; // Set the new password (ensure you hash it in the `pre-save` hook)
-    }
-
-    // Update other fields
-    user.username = username || user.username;
-    user.email = email || user.email;
-    user.phoneNum = phoneNum || user.phoneNum;
-    user.role = role || user.role;
-    user.status = status !== undefined ? status : user.status;
-
-    // Save updated user
-    await user.save();
-
-    res.status(200).json({ message: "User updated successfully", user });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+    user.password = newPassword; // Được hash trong pre-save hook
   }
-};
 
-const deleteUser = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const deletedUser = await User.findByIdAndDelete(id);
+  if (req.file) user.avatar = req.file.path;
+  if (email) user.email = email;
+  if (phoneNum) user.phoneNum = phoneNum;
+  if (role !== undefined) user.role = role;
+  if (status !== undefined) user.status = status;
 
-    if (!deletedUser)
-      return res.status(404).json({ message: "User not found" });
+  await user.save();
 
-    res.status(200).json({ message: "User deleted successfully" });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
+  res.json({ message: "User updated successfully", user });
+});
+
+// DELETE /api/user/delete/:id
+const deleteUser = asyncHandler(async (req, res) => {
+  const deletedUser = await User.findByIdAndDelete(req.params.id);
+  if (!deletedUser) {
+    return res.status(404).json({ message: "User not found" });
   }
-};
+  res.json({ message: "User deleted successfully" });
+});
 
-const searchUser = async (req, res) => {
-  try {
-    const { query } = req.query;
-    const users = await User.find({
-      $or: [
-        { username: { $regex: query, $options: "i" } },
-        { phoneNum: { $regex: query, $options: "i" } },
-        { email: { $regex: query, $options: "i" } },
-      ],
-    });
-    res.status(200).json(users);
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: "Đã xảy ra lỗi khi tìm kiếm", error: error.message });
-  }
-};
+// GET /api/user/search?query=
+const searchUsers = asyncHandler(async (req, res) => {
+  const filter = buildSearchFilter(["username", "phoneNum", "email"], req.query.query);
+  res.json(await User.find(filter));
+});
 
 module.exports = {
   login,
   register,
-  getAllUser,
+  getAllUsers,
   getUserById,
-  authenticateToken,
   updateUser,
   deleteUser,
-  searchUser,
+  searchUsers,
 };

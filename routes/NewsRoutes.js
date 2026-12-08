@@ -1,13 +1,14 @@
-const express = require('express');
-const router = express.Router();
-const { getNews, createNews, deleteNews, updateNews, getNewsById, searchNews} = require('../controllers/NewsController');
-const upload = require('../config/cloudinaryConfig')
+const express = require("express");
+const upload = require("../config/upload");
+const news = require("../controllers/NewsController");
 
-router.post('/news', upload.single('image'), createNews);
-router.get('/news/search', searchNews);
-router.get('/news', getNews);
-router.put('/news/:id', upload.single('image'), updateNews);
-router.delete('/news/:id', deleteNews);
-router.get('/news/:id', getNewsById);
+const router = express.Router();
+
+router.get("/news", news.getAllNews);
+router.get("/news/search", news.searchNews); // phải đứng trước /news/:id
+router.get("/news/:id", news.getNewsById);
+router.post("/news", upload.single("image"), news.createNews);
+router.put("/news/:id", upload.single("image"), news.updateNews);
+router.delete("/news/:id", news.deleteNews);
 
 module.exports = router;

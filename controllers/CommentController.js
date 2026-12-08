@@ -1,106 +1,56 @@
 const Comment = require("../models/Comment");
+const asyncHandler = require("../middlewares/asyncHandler");
 
-const getAllComment = async (req, res) => {
-  try {
-    const comment = await Comment.find().populate("user", "-password").populate("product");
+// GET /api/comment
+const getAllComments = asyncHandler(async (req, res) => {
+  res.json(await Comment.find().populate("user").populate("product"));
+});
 
-    res.json(comment);
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: "Failed to retrieve comment", error: error.message });
+// GET /api/comment/user/:userId
+const getCommentsByUserId = asyncHandler(async (req, res) => {
+  res.json(await Comment.find({ user: req.params.userId }).populate("user"));
+});
+
+// GET /api/comment/product/:productId
+const getCommentsByProductId = asyncHandler(async (req, res) => {
+  res.json(await Comment.find({ product: req.params.productId }).populate("user"));
+});
+
+// POST /api/comment
+const createComment = asyncHandler(async (req, res) => {
+  const { userId, product, content } = req.body;
+  const comment = await Comment.create({ user: userId, product, content });
+  res.status(201).json(comment);
+});
+
+// PUT /api/comment/:id
+const updateComment = asyncHandler(async (req, res) => {
+  const comment = await Comment.findByIdAndUpdate(
+    req.params.id,
+    { content: req.body.content },
+    { new: true, runValidators: true }
+  ).populate("user");
+
+  if (!comment) {
+    return res.status(404).json({ message: "Comment not found" });
   }
-};
+  res.json(comment);
+});
 
-const createComment = async (req, res) => {
-  try {
-    const { userId, content, product } = req.body;
-
-    const comment = new Comment({ user: userId, content, product });
-
-    await comment.save();
-    res.status(201).json(comment);
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: "Failed to create comment", error: error.message });
+// DELETE /api/comment/:id
+const deleteComment = asyncHandler(async (req, res) => {
+  const comment = await Comment.findByIdAndDelete(req.params.id);
+  if (!comment) {
+    return res.status(404).json({ message: "Comment not found" });
   }
+  res.json({ message: "Comment deleted successfully" });
+});
+
+module.exports = {
+  getAllComments,
+  getCommentsByUserId,
+  getCommentsByProductId,
+  createComment,
+  updateComment,
+  deleteComment,
 };
-
-const updateComment = async (req, res) => {
-  try {
-    const { commentId } = req.params;
-    const { content } = req.body;
-
-    const updatedComment = await Comment.findByIdAndUpdate(
-      commentId,
-      { content },
-      { new: true }
-    ).populate("user", "-password");
-
-    if (!updatedComment) {
-      return res.status(404).json({ message: "Comment not found" });
-    }
-
-    res.json(updatedComment);
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: "Failed to update comment", error: error.message });
-  }
-};
-
-const deleteComment = async (req, res) => {
-  try {
-    const { commentId } = req.params;
-
-    const deletedComment = await Comment.findByIdAndDelete(commentId);
-
-    if (!deletedComment) {
-      return res.status(404).json({ message: "Comment not found" });
-    }
-
-    res.json({ message: "Comment deleted successfully" });
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: "Failed to delete comment", error: error.message });
-  }
-};
-
-const getCommentByUserId = async (req, res) => {
-  const { userId } = req.params;
-
-  try {
-    const comment = await Comment.find({ user: userId }).populate("user", "-password");
-
-    if (!comment || comment.length === 0) {
-      return res.status(404).json({ message: "No comment found for this user" });
-    }
-
-    res.json(comment);
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: "Failed to retrieve comment", error: error.message });
-  }
-};
-
-const getCommentsByProductId = async (req, res) => {
-  try {
-    const { productId } = req.params;
-
-    const comments = await Comment.find({ product: productId }).populate("user", "-password")
-    
-    if (!comments) {
-      return res.status(404).json({ message: 'No comments found for this product.' });
-    }
-
-    res.json(comments);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Server error' });
-  }
-};
-
-module.exports = { getAllComment, createComment, updateComment, deleteComment, getCommentByUserId, getCommentsByProductId };

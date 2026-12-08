@@ -1,12 +1,17 @@
-const mongoose = require('mongoose');
+const mongoose = require("mongoose");
+const { STATUS } = require("../constants/status");
 
-const categorySchema = new mongoose.Schema({
+const { ObjectId } = mongoose.Schema.Types;
+
+const categorySchema = new mongoose.Schema(
+  {
     name: { type: String, required: true },
-    status: Number,
+    status: { type: Number, default: STATUS.ACTIVE },
     des: String,
-    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
-    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
-}, { timestamps: true }); // Tự động thêm createdAt và updatedAt
+    createdBy: { type: ObjectId, ref: "User" },
+    updatedBy: { type: ObjectId, ref: "User" },
+  },
+  { timestamps: true }
+);
 
-const Category = mongoose.model('Category', categorySchema);
-module.exports = Category;
+module.exports = mongoose.model("Category", categorySchema);

@@ -1,31 +1,23 @@
 const express = require("express");
-const router = express.Router();
-const {
-  getAllOrders,
-  getOrderById,
-  createOrder,
-  updateOrder,
-  deleteOrder,
-  getBestSelling,
-  createPayment,
-  executePayment,
-  filterByOrderDate,
-  getTopSellingWeek,
-  getOrderByUserId,
-  searchOrders
-} = require("../controllers/OrderController");
+const order = require("../controllers/OrderController");
 
-router.get("/order/user/:userId", getOrderByUserId);
-router.get("/order", getAllOrders);
-router.post("/order", createOrder);
-router.get('/order/search', searchOrders);
-router.get("/order/:id", getOrderById);
-router.put("/order/:id", updateOrder);
-router.delete("/order/:id", deleteOrder);
-router.get("/top-selling-products", getBestSelling);
-router.post('/create-payment', createPayment);
-router.get('/execute-payment', executePayment);
-router.post('/order/filterOrderDate', filterByOrderDate);
-router.get('/top-week', getTopSellingWeek);
+const router = express.Router();
+
+router.get("/order", order.getAllOrders);
+router.get("/order/search", order.searchOrders); // phải đứng trước /order/:id
+router.get("/order/user/:userId", order.getOrdersByUserId);
+router.get("/order/:id", order.getOrderById);
+router.post("/order", order.createOrder);
+router.put("/order/:id", order.updateOrder);
+router.delete("/order/:id", order.deleteOrder);
+router.post("/order/filterOrderDate", order.filterByOrderDate);
+
+// Sản phẩm bán chạy
+router.get("/top-selling-products", order.getBestSelling);
+router.get("/top-week", order.getTopSellingWeek);
+
+// Thanh toán PayPal
+router.post("/create-payment", order.createPayment);
+router.get("/execute-payment", order.executePayment);
 
 module.exports = router;

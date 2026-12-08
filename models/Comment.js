@@ -1,10 +1,15 @@
-const mongoose = require('mongoose');
+const mongoose = require("mongoose");
 
-const commentSchema = new mongoose.Schema({
-    user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-    product: { type: mongoose.Schema.Types.ObjectId, ref: "Product", required: true },
+const { ObjectId } = mongoose.Schema.Types;
+
+const commentSchema = new mongoose.Schema(
+  {
+    user: { type: ObjectId, ref: "User", required: true },
+    product: { type: ObjectId, ref: "Product", required: true },
     content: { type: String, required: true },
-    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
-}, { timestamps: true }); // Sử dụng timestamps để tự động quản lý createdAt và updatedAt
+    updatedBy: { type: ObjectId, ref: "User" },
+  },
+  { timestamps: true }
+);
 
-module.exports = mongoose.model('Comment', commentSchema);
+module.exports = mongoose.model("Comment", commentSchema);

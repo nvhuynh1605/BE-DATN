@@ -1,255 +1,113 @@
 const Order = require("../models/Order");
 const Product = require("../models/Product");
+const asyncHandler = require("../middlewares/asyncHandler");
+const { STATUS, ORDER_STATUS, ORDER_STATUS_LABEL } = require("../constants/status");
+const { startOfDay, daysAgo } = require("../utils/date");
 
-const totalAmount = async (req, res) => {
-    try {
-      // Sử dụng Mongoose aggregate để tính tổng amount
-      const result = await Order.aggregate([
-        {
-          $match: {
-            status: { $ne: 0 }  // Lọc bỏ các đơn hàng có status là 0 (đã hủy)
-          },
-        },
-        {
-          $group: {
-            _id: null, // Không nhóm theo bất kỳ trường nào
-            totalAmount: { $sum: "$amount" }, // Tính tổng trường amount
-          },
-        },
-      ]);
-  
-      // Lấy kết quả tổng (nếu không có đơn hàng, trả về 0)
-      const totalAmount = result[0]?.totalAmount || 0;
-  
-      // Trả về kết quả dưới dạng JSON
-      res.status(200).json({ totalAmount });
-    } catch (error) {
-      console.error("Error calculating total amount:", error);
-      res.status(500).json({ error: "Failed to calculate total amount" });
-    }
+// Mọi thống kê doanh thu đều bỏ qua đơn đã huỷ.
+const NOT_CANCELLED = { status: { $ne: ORDER_STATUS.CANCELLED } };
+
+async function sumOrderAmount(extraMatch = {}) {
+  const [result] = await Order.aggregate([
+    { $match: { ...NOT_CANCELLED, ...extraMatch } },
+    { $group: { _id: null, total: { $sum: "$amount" } } },
+  ]);
+  return result?.total || 0;
 }
 
-const totalAmountMonth = async (req, res) => {
-    try {
-      // Lấy tham số tháng và năm từ query string
-      const { month, year } = req.query;
-  
-      // Đảm bảo tháng và năm được cung cấp
-      if (!month || !year) {
-        return res.status(400).json({ error: "Month and year are required" });
-      }
-  
-      // Chuyển đổi tháng và năm sang kiểu số
-      const monthNumber = parseInt(month, 10);
-      const yearNumber = parseInt(year, 10);
-  
-      // Kiểm tra giá trị hợp lệ
-      if (isNaN(monthNumber) || isNaN(yearNumber)) {
-        return res.status(400).json({ error: "Invalid month or year format" });
-      }
-  
-      // Sử dụng aggregate để lọc và tính tổng
-      const result = await Order.aggregate([
-        {
-          $match: {
-            $expr: {
-              $and: [
-                { $eq: [{ $month: "$orderDate" }, monthNumber] }, // Lọc theo tháng
-                { $eq: [{ $year: "$orderDate" }, yearNumber] },   // Lọc theo năm
-                { $ne: ["$status", 0] }                           // Lọc bỏ đơn hàng đã hủy (status = 0)
-              ],
-            },
-          },
-        },
-        {
-          $group: {
-            _id: null, // Không nhóm theo trường nào khác
-            totalAmount: { $sum: "$amount" }, // Tính tổng trường amount
-          },
-        },
-      ]);
-  
-      // Lấy tổng tiền hoặc trả về 0 nếu không có đơn hàng
-      const totalAmount = result[0]?.totalAmount || 0;
-  
-      // Trả về kết quả
-      res.status(200).json({ month: monthNumber, year: yearNumber, totalAmount });
-    } catch (error) {
-      console.error("Error calculating total amount by month:", error);
-      res.status(500).json({ error: "Failed to calculate total amount by month" });
-    }
-}
+const toDateKey = (date) => date.toISOString().split("T")[0]; // YYYY-MM-DD
 
-const incomeStats = async (req, res) => {
-  try {
-    const stats = await Order.aggregate([
-      {
-        $match: {
-          status: { $ne: 0 }, // Lọc bỏ các đơn hàng có trạng thái 'đã hủy'
-        },
-      },
-      {
-        $group: {
-          _id: { $month: "$orderDate" }, // Lấy tháng từ orderDate
-          totalIncome: { $sum: "$amount" }, // Tổng số tiền theo tháng
-        },
-      },
-      {
-        $sort: { _id: 1 }, // Sắp xếp theo tháng tăng dần
-      },
-      {
-        $project: {
-          month: "$_id", // Tháng sẽ giữ giá trị từ 1 đến 12
-          totalIncome: { $round: ["$totalIncome", 0] },
-          _id: 0,
-        },
-      }
-    ]);
-    res.json(stats);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: "Internal Server Error" });
+// GET /api/total-amount
+const totalAmount = asyncHandler(async (req, res) => {
+  res.json({ totalAmount: await sumOrderAmount() });
+});
+
+// GET /api/total-amount-month?month=&year=
+const totalAmountMonth = asyncHandler(async (req, res) => {
+  const month = parseInt(req.query.month, 10);
+  const year = parseInt(req.query.year, 10);
+
+  if (Number.isNaN(month) || Number.isNaN(year)) {
+    return res.status(400).json({ message: "Month and year are required" });
   }
-};
 
-const getOrderStatistics = async (req, res) => {
-  try {
-    const today = new Date();
-    const tenDaysAgo = new Date();
-    tenDaysAgo.setDate(today.getDate() - 9); // Lấy mốc 10 ngày trước
+  const orderDate = { $gte: new Date(year, month - 1, 1), $lt: new Date(year, month, 1) };
+  res.json({ month, year, totalAmount: await sumOrderAmount({ orderDate }) });
+});
 
-    // Nhóm và đếm số lượng đơn hàng theo từng ngày
-    const orders = await Order.aggregate([
-      {
-        $match: {
-          orderDate: {
-            $gte: tenDaysAgo,
-            $lte: today,
-          },
-          status: { $ne: 0 }, // Loại trừ các đơn hàng đã hủy (status = 0)
-        },
+// GET /api/income-stats  -> [{ month, totalIncome }]
+const incomeStats = asyncHandler(async (req, res) => {
+  const stats = await Order.aggregate([
+    { $match: NOT_CANCELLED },
+    { $group: { _id: { $month: "$orderDate" }, totalIncome: { $sum: "$amount" } } },
+    { $sort: { _id: 1 } },
+    { $project: { _id: 0, month: "$_id", totalIncome: { $round: ["$totalIncome", 0] } } },
+  ]);
+  res.json(stats);
+});
+
+// GET /api/orders/statistics  -> số đơn mỗi ngày trong 10 ngày gần nhất
+const getOrderStatistics = asyncHandler(async (req, res) => {
+  const DAYS = 10;
+
+  const counts = await Order.aggregate([
+    { $match: { ...NOT_CANCELLED, orderDate: { $gte: startOfDay(daysAgo(DAYS - 1)) } } },
+    {
+      $group: {
+        _id: { $dateToString: { format: "%Y-%m-%d", date: "$orderDate" } },
+        count: { $sum: 1 },
       },
-      {
-        $group: {
-          _id: {
-            $dateToString: { format: "%Y-%m-%d", date: "$orderDate" },
-          },
-          count: { $sum: 1 },
-        },
-      },
-      { $sort: { _id: 1 } },
-    ]);
+    },
+  ]);
+  const countByDate = Object.fromEntries(counts.map(({ _id, count }) => [_id, count]));
 
-    // Đảm bảo đủ 10 ngày (nếu có ngày không có đơn hàng thì thêm count = 0)
-    const result = [];
-    for (let i = 9; i >= 0; i--) {
-      const date = new Date();
-      date.setDate(today.getDate() - i);
-      const formattedDate = date.toISOString().split("T")[0]; // Format YYYY-MM-DD
-      const order = orders.find((o) => o._id === formattedDate);
-      result.push({ date: formattedDate, count: order ? order.count : 0 });
-    }
-
-    res.status(200).json(result); // Trả về danh sách
-  } catch (error) {
-    res.status(500).json({ message: "Lỗi khi lấy dữ liệu thống kê", error });
+  // Đủ 10 ngày, ngày không có đơn thì count = 0
+  const result = [];
+  for (let i = DAYS - 1; i >= 0; i--) {
+    const date = toDateKey(daysAgo(i));
+    result.push({ date, count: countByDate[date] || 0 });
   }
+
+  res.json(result);
+});
+
+// GET /api/orders/status-statistics  -> [{ status: "Đã hủy", count }]
+const getOrderStatusStatistics = asyncHandler(async (req, res) => {
+  const groups = await Order.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]);
+
+  res.json(
+    groups.map(({ _id, count }) => ({
+      status: ORDER_STATUS_LABEL[_id] || "Không xác định",
+      count,
+    }))
+  );
+});
+
+// GET /api/statistics  -> số liệu tổng quan cho dashboard admin
+const statistics = asyncHandler(async (req, res) => {
+  const now = new Date();
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+
+  const [totalProducts, totalOrders, total, currentMonthTotal] = await Promise.all([
+    Product.countDocuments({ status: { $ne: STATUS.INACTIVE } }),
+    Order.countDocuments(NOT_CANCELLED),
+    sumOrderAmount(),
+    sumOrderAmount({ orderDate: { $gte: startOfMonth } }),
+  ]);
+
+  res.json({
+    totalProducts,
+    totalOrders,
+    totalAmount: Math.round(total),
+    currentMonthTotalAmount: Math.round(currentMonthTotal),
+  });
+});
+
+module.exports = {
+  totalAmount,
+  totalAmountMonth,
+  incomeStats,
+  getOrderStatistics,
+  getOrderStatusStatistics,
+  statistics,
 };
-
-const getOrderStatusStatistics = async (req, res) => {
-  try {
-    const orders = await Order.aggregate([
-      {
-        $group: {
-          _id: "$status", // Nhóm theo giá trị của `status`
-          count: { $sum: 1 }, // Đếm số lượng đơn hàng trong mỗi nhóm
-        },
-      },
-    ]);
-
-    // Chuyển đổi dữ liệu thành dạng dễ hiểu hơn
-    const result = orders.map((order) => {
-      let statusLabel = "";
-      switch (order._id) {
-        case 0:
-          statusLabel = "Đã hủy";
-          break;
-        case 1:
-          statusLabel = "Đang xử lý";
-          break;
-        case 2:
-          statusLabel = "Đã thanh toán";
-          break;
-        case 3:
-          statusLabel = "Đã giao hàng";
-          break;
-        default:
-          statusLabel = "Không xác định";
-      }
-      return { status: statusLabel, count: order.count };
-    });
-
-    res.status(200).json(result); // Trả về dữ liệu
-  } catch (error) {
-    res.status(500).json({ message: "Lỗi khi lấy dữ liệu thống kê", error });
-  }
-};
-
-// Example Express backend code
-const statistics = async (req, res) => {
-  try {
-    // Fetch products not having status 0
-    const productsNotStatusZero = await Product.find({ status: { $ne: 0 } });
-    const totalProducts = productsNotStatusZero.length;
-
-    // Fetch orders not having status 0 and calculate total amount
-    const ordersNotStatusZero = await Order.aggregate([
-      { $match: { status: { $ne: 0 } } },  // Exclude orders with status 0
-      {
-        $group: {
-          _id: null,
-          totalAmount: { $sum: "$amount" }, // Sum the 'amount' field
-        },
-      },
-    ]);
-
-    const totalAmount = ordersNotStatusZero.length > 0 ? ordersNotStatusZero[0].totalAmount : 0;
-
-    // Fetch current month's total amount (optional)
-    const currentMonthAmount = await Order.aggregate([
-      { $match: { 
-          status: { $ne: 0 },
-          orderDate: { $gte: new Date(new Date().getFullYear(), new Date().getMonth(), 1) } // Orders in the current month
-        } 
-      },
-      {
-        $group: {
-          _id: null,
-          totalAmount: { $sum: "$amount" },
-        },
-      },
-    ]);
-    const currentMonthTotalAmount = currentMonthAmount.length > 0 ? currentMonthAmount[0].totalAmount : 0;
-
-    // Round the amounts before sending them to the frontend
-    const roundedTotalAmount = Math.round(totalAmount); // Round totalAmount to the nearest integer
-    const roundedCurrentMonthTotalAmount = Math.round(currentMonthTotalAmount); // Round currentMonthTotalAmount to the nearest integer
-
-    // Fetch total number of orders with status other than 0
-    const totalOrders = await Order.countDocuments({ status: { $ne: 0 } });
-
-    // Send response with the statistics
-    res.json({
-      totalProducts,
-      totalAmount: roundedTotalAmount,
-      currentMonthTotalAmount: roundedCurrentMonthTotalAmount,
-      totalOrders,
-    });
-  } catch (error) {
-    console.error(error);
-    res.status(500).send("Server Error");
-  }
-};
-
-
-module.exports = { totalAmount, totalAmountMonth, incomeStats, getOrderStatistics, getOrderStatusStatistics, statistics }

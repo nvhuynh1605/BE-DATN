@@ -1,13 +1,13 @@
-const express = require('express');
-const { totalAmount, totalAmountMonth, incomeStats, getOrderStatistics, getOrderStatusStatistics, statistics } = require('../controllers/StatisticalController');
+const express = require("express");
+const stats = require("../controllers/StatisticalController");
 
 const router = express.Router();
 
-router.get("/total-amount", totalAmount)
-router.get("/total-amount-month", totalAmountMonth)
-router.get("/income-stats", incomeStats)
-router.get("/orders/statistics", getOrderStatistics);
-router.get("/orders/status-statistics", getOrderStatusStatistics);
-router.get("/statistics", statistics);
+router.get("/statistics", stats.statistics);
+router.get("/total-amount", stats.totalAmount);
+router.get("/total-amount-month", stats.totalAmountMonth);
+router.get("/income-stats", stats.incomeStats);
+router.get("/orders/statistics", stats.getOrderStatistics);
+router.get("/orders/status-statistics", stats.getOrderStatusStatistics);
 
 module.exports = router;
